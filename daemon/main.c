@@ -2,6 +2,7 @@
 
 #include "bye_backend.h"
 #include "bye_badge.h"
+#include "bye_boot.h"
 #include "bye_config.h"
 #include "bye_ctl.h"
 #include "bye_paths.h"
@@ -39,6 +40,7 @@ typedef struct {
     char          token_path[PATH_MAX_LEN];
     int           trace;
     int           managed; /* launchd started the process */
+    int           boot_wait;    /* autostart waits for the end of the boot */
     int           wanted;       /* the user asked for a tunnel, keep trying to hold one */
     int           attempts;     /* tries since the tunnel last worked */
     int64_t       next_try_ms;
@@ -511,6 +513,7 @@ static size_t handle(void *ctx, const char *line, char *out, size_t cap) {
     }
     if (strcmp(line, "start") == 0 || strcmp(line, "restart") == 0) {
         tunnel_stop(d);
+        d->boot_wait = 0;
         d->wanted = 1;
         d->attempts = 0;
         if (tunnel_start(d, reason, sizeof reason) != 0) {
@@ -522,6 +525,7 @@ static size_t handle(void *ctx, const char *line, char *out, size_t cap) {
         return reply_line(out, cap, "OK", bye_backend_ifname(&d->backend));
     }
     if (strcmp(line, "stop") == 0) {
+        d->boot_wait = 0;
         d->wanted = 0;
         tunnel_stop(d);
         if (d->tls_error[0]) return reply_line(out, cap, "ERR", d->tls_error);
@@ -652,9 +656,20 @@ int main(int argc, char **argv) {
     load_config(&d);
     proxy_apply(&d);
 
+    /* launchd starts the daemon while springboard and the network are still coming up. a tunnel
+       then swaps tlsfix, publishes the configd service and moves the default route under the
+       tweaks loaded into the starting processes, which hung the boot on ios 9 until the job was
+       removed. a manual start by the app or byebyectl is not held */
+    bye_boot_t boot;
+    bye_boot_open(&boot);
     if (d.config.autostart && !d.config_error[0]) {
-        d.wanted = 1;
-        d.next_try_ms = 0;
+        if (d.managed && !bye_boot_settled(&boot)) {
+            d.boot_wait = 1;
+            fprintf(stderr, "byedpid: autostart waits for the end of the boot\n");
+        } else {
+            d.wanted = 1;
+            d.next_try_ms = 0;
+        }
     }
 
     int stop = 0;
@@ -666,6 +681,10 @@ int main(int argc, char **argv) {
         bye_ctl_prepare(ctl, &readable, &writable, &highest);
         FD_SET(signal_pipe[0], &readable);
         if (signal_pipe[0] > highest) highest = signal_pipe[0];
+        if (d.boot_wait && boot.fd >= 0) {
+            FD_SET(boot.fd, &readable);
+            if (boot.fd > highest) highest = boot.fd;
+        }
         int ended_fd = bye_backend_ended_fd(&d.backend);
         if (ended_fd >= 0) {
             FD_SET(ended_fd, &readable);
@@ -682,6 +701,12 @@ int main(int argc, char **argv) {
             if (ended_fd >= 0 && FD_ISSET(ended_fd, &readable)) bye_backend_drain_ended(&d.backend);
             bye_ctl_service(ctl, &readable, &writable);
         }
+        if (d.boot_wait && bye_boot_settled(&boot)) {
+            d.boot_wait = 0;
+            fprintf(stderr, "byedpid: boot finished, starting the tunnel\n");
+            d.wanted = 1;
+            d.next_try_ms = 0;
+        }
         supervise(&d, senko_now_ms());
         char revive_error[256];
         int revived = bye_ctl_revive(ctl, revive_error, sizeof revive_error);
@@ -690,6 +715,7 @@ int main(int argc, char **argv) {
     }
 
     fprintf(stderr, "byedpid: shutting down\n");
+    bye_boot_close(&boot);
     d.wanted = 0;
     tunnel_stop(&d);
     proxy_stop(&d);

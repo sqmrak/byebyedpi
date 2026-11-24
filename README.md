@@ -70,6 +70,8 @@ remove: `dpkg -r com.byebyedpi.daemon`
 
 on ios 5-6, launchctl can list jobs while its unix socket is unavailable. if the job is absent, the installer starts the daemon directly. launchd starts it at the next boot.
 
+at boot launchd starts the daemon before springboard is up. with `autostart = on` the tunnel waits for `com.apple.springboard.finishedstartup`, or for 240 s of uptime on a firmware that never posts it. a start from the app or `byebyectl` is not held.
+
 ## paths
 
 - config: `/var/root/Library/Preferences/byebyedpi.cfg`

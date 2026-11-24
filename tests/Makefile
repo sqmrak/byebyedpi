@@ -24,7 +24,7 @@ THREAD_LDFLAGS = -pthread
 TUN_TESTS = test_tun_plan test_utun_framing test_route_message test_route_socket \
             test_lwip_smoke test_tun_throughput test_tun_nat test_tun_stack test_tun_loop test_legacy_ios test_proc_detach
 
-HOST_TESTS = test_sniff test_fake test_desync test_mtp test_ws test_tg test_config test_config_file test_hosts test_status test_reply test_client test_hostsfile test_altaddr test_probe test_probe_dns test_fuzz test_wsconn test_tgproxy test_flows test_gateway_resolve test_tcp_first test_external_interface test_start_error test_physical_path test_tls_hooks test_ctl_owner test_tls_owner
+HOST_TESTS = test_sniff test_fake test_desync test_mtp test_ws test_tg test_config test_config_file test_hosts test_status test_reply test_client test_hostsfile test_altaddr test_probe test_probe_dns test_fuzz test_wsconn test_tgproxy test_flows test_gateway_resolve test_tcp_first test_external_interface test_start_error test_physical_path test_tls_hooks test_ctl_owner test_tls_owner test_boot
 
 .PHONY: all test clean sanitize test_ctl probe benchmark
 all: test
@@ -36,6 +36,9 @@ test: $(HOST_TESTS) $(TUN_TESTS)
 
 test_ctl_owner: test_ctl_owner.c ../daemon/bye_ctl.c ../daemon/bye_ctl.h check.h
 	$(CC) $(CFLAGS) -I../daemon test_ctl_owner.c ../daemon/bye_ctl.c -o $@
+
+test_boot: test_boot.c ../daemon/bye_boot.c ../daemon/bye_boot.h check.h
+	$(CC) $(CFLAGS) -I../daemon test_boot.c ../daemon/bye_boot.c -o $@
 
 test_tls_owner: test_tls_owner.c ../daemon/bye_tls_owner.c ../daemon/bye_tls_owner.h ../daemon/bye_paths.h check.h
 	$(CC) $(CFLAGS) -I../daemon test_tls_owner.c -o $@
@@ -177,7 +180,7 @@ test_flows: test_flows.c tun/packet_fixture.h hello_openssl.inc hello_fixture.h 
 	$(CC) $(CFLAGS) $(TLS_CFLAGS) $(TUN_CFLAGS) $(LWIP_CFLAGS) -I../daemon $(THREAD_CFLAGS) test_flows.c \
 	      $(BYE_SRC) $(LWIP_LIB) -o $@ $(TLS_LDFLAGS) $(THREAD_LDFLAGS)
 
-DAEMON_SRC = $(TUN)/proc_detach.c ../daemon/main.c ../daemon/bye_tgproxy.c ../daemon/bye_backend.c ../daemon/bye_fakesend.c ../daemon/bye_badge.c ../daemon/bye_hostsfile.c ../daemon/bye_ctl.c ../daemon/bye_tls_owner.c ../daemon/bye_iface.c ../daemon/bye_probe.c ../daemon/bye_resolver.c \
+DAEMON_SRC = $(TUN)/proc_detach.c ../daemon/main.c ../daemon/bye_tgproxy.c ../daemon/bye_backend.c ../daemon/bye_fakesend.c ../daemon/bye_badge.c ../daemon/bye_boot.c ../daemon/bye_hostsfile.c ../daemon/bye_ctl.c ../daemon/bye_tls_owner.c ../daemon/bye_iface.c ../daemon/bye_probe.c ../daemon/bye_resolver.c \
              $(BYE_SRC) $(CORE)/bye_config.c $(CORE)/bye_status.c $(TUN)/utun_route.c $(TUN)/utun_dns.c \
              $(TUN)/legacy_ios.c $(TUN)/core/tun_plan.c
 
