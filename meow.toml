@@ -1,0 +1,414 @@
+# by sqmrak :3
+
+# parallel incremental build of the byebyedpi binaries and the deb, see tools/meow
+# the compile graph, the package and its checks live here, the host tests stay in tests/Makefile
+
+# `meow build` with no name builds the release package
+default = ["release"]
+
+[vars]
+TC = "${BYE_TC:-${MEOW_TC}}"
+# the release deb lands next to the sources unless BYE_DEB_OUT names another directory
+DEB_DIR = "${BYE_DEB_OUT:-${root}}"
+
+# the armv7 slice uses a thin sdk: a fat dylib remap is flaky on linux aarch64 hosts
+[slice.armv7]
+cc = "${TC}/clang"
+ar = "${TC}/llvm-ar"
+flags = ["-target", "arm-apple-darwin11", "-B", "${TC}", "-arch", "armv7",
+         "-miphoneos-version-min=5.0", "-isysroot", "${SDK}"]
+[slice.armv7.vars]
+SDK = "${BYE_SDK_V7}"
+OSSL = "${BYE_OSSL_V7}"
+CRT = "${BYE_CRT_V7}"
+
+[slice.arm64]
+cc = "${TC}/clang"
+ar = "${TC}/llvm-ar"
+flags = ["-target", "arm64-apple-darwin", "-B", "${TC}", "-arch", "arm64",
+         "-miphoneos-version-min=7.0", "-isysroot", "${SDK}"]
+[slice.arm64.vars]
+SDK = "${BYE_SDK_V64}"
+OSSL = "${BYE_OSSL_V64}"
+
+# the vendored stack builds apart from the daemon flags
+[target.lwip]
+slices = ["armv7", "arm64"]
+link = "archive"
+output = "build/${slice}/libbye_lwip.a"
+cflags = ["-std=c99", "-Wall", "-Wextra", "-O2", "-Icore", "-Idaemon", "-Idaemon/tun",
+          "-Idaemon/tun/core", "-I${OSSL}/include", "-Idaemon/tun/lwip_port",
+          "-Idaemon/tun/third_party/lwip/src/include"]
+[target.lwip.per_slice.arm64]
+cflags = ["-DBYE_ROOTLESS=1"]
+[[target.lwip.src]]
+files = [
+  "daemon/tun/third_party/lwip/src/core/*.c",
+  "daemon/tun/third_party/lwip/src/core/ipv4/*.c",
+  "daemon/tun/third_party/lwip/src/core/ipv6/*.c",
+  "daemon/tun/lwip_port/lwip_sys.c",
+]
+
+# static openssl keeps the daemon independent of jailbreak tls libraries
+[target.byedpid]
+slices = ["armv7", "arm64"]
+needs = ["lwip"]
+output = "build/${slice}/byedpid"
+cflags = ["-std=c99", "-Wall", "-Wextra", "-O2", "-Icore", "-Idaemon", "-Idaemon/tun",
+          "-Idaemon/tun/core", "-I${OSSL}/include", "-Idaemon/tun/lwip_port",
+          "-Idaemon/tun/third_party/lwip/src/include"]
+# dead_strip drops unused archive code from each slice, and a __RESTRICT segment makes
+# dyld ignore DYLD_INSERT_LIBRARIES so an injected connect hook cannot change the
+# daemon's direct sockets
+ldflags = ["-Wl,-dead_strip", "build/${slice}/libbye_lwip.a",
+           "${OSSL}/lib/libssl.a", "${OSSL}/lib/libcrypto.a",
+           "-framework", "CoreFoundation", "-framework", "SystemConfiguration",
+           "-Wl,-sectcreate,__RESTRICT,__restrict,/dev/null"]
+post = [["${TC}/ldid", "-S", "${out}"]]
+[target.byedpid.per_slice.armv7]
+ldflags = ["-nostartfiles", "${CRT}"]
+[target.byedpid.per_slice.arm64]
+cflags = ["-DBYE_ROOTLESS=1"]
+[[target.byedpid.src]]
+files = [
+  "daemon/main.c", "daemon/bye_altaddr.c", "daemon/bye_backend.c", "daemon/bye_badge.c",
+  "daemon/bye_boot.c", "daemon/bye_fakesend.c", "daemon/bye_hostsfile.c", "daemon/bye_ctl.c",
+  "daemon/bye_iface.c", "daemon/bye_probe.c", "daemon/bye_resolver.c", "daemon/bye_tcp.c",
+  "daemon/bye_tgproxy.c", "daemon/bye_tls_owner.c", "daemon/bye_udp.c", "daemon/bye_wsconn.c",
+  "core/bye_sniff.c", "core/bye_desync.c", "core/bye_fake.c", "core/bye_ciadpi.c",
+  "core/bye_mtp.c", "core/bye_ws.c", "core/bye_tg.c", "core/bye_route.c",
+  "core/bye_config.c", "core/bye_status.c", "core/bye_hosts.c",
+  "daemon/tun/utun_device.c", "daemon/tun/utun_route.c", "daemon/tun/route_socket.c",
+  "daemon/tun/tun_stack.c", "daemon/tun/tun_loop.c", "daemon/tun/direct_socket.c",
+  "daemon/tun/legacy_ios.c", "daemon/tun/utun_dns.c", "daemon/tun/proc_detach.c",
+  "daemon/tun/core/route_message.c", "daemon/tun/core/tun_plan.c",
+  "daemon/tun/core/tun_nat.c", "daemon/tun/core/utun_frame.c",
+  "daemon/tun/core/senko_time.c",
+]
+
+[target.byebyectl]
+slices = ["armv7", "arm64"]
+output = "build/${slice}/byebyectl"
+cflags = ["-std=c99", "-Wall", "-Wextra", "-O2", "-Icore", "-Idaemon"]
+ldflags = ["-Wl,-dead_strip"]
+post = [["${TC}/ldid", "-S", "${out}"]]
+[target.byebyectl.per_slice.armv7]
+ldflags = ["-nostartfiles", "${CRT}"]
+[target.byebyectl.per_slice.arm64]
+cflags = ["-DBYE_ROOTLESS=1"]
+[[target.byebyectl.src]]
+files = ["daemon/byebyectl.c", "core/bye_client.c"]
+
+[target.app]
+slices = ["armv7", "arm64"]
+output = "build/${slice}/ByeByeDPI"
+cflags = ["-fno-objc-arc", "-fblocks", "-Wall", "-Wextra", "-O2", "-Icore", "-Idaemon", "-Iapp"]
+ldflags = ["-framework", "UIKit", "-framework", "Foundation", "-framework", "CoreGraphics",
+           "-framework", "QuartzCore"]
+[[target.app.src]]
+files = [
+  "app/app_main.m", "app/main_vc.m", "app/editor_vc.m", "app/settings_vc.m", "app/lists_vc.m",
+  "app/probe_vc.m", "app/logs_vc.m", "app/about_vc.m", "app/bye_boykisser.m",
+  "app/bye_chrome.m", "app/bye_daemon.m", "app/bye_form.m", "app/bye_l10n.m",
+  "app/bye_lists.m", "app/bye_strategies.m", "app/bye_theme.m", "app/bye_trace.m",
+  "app/bye_vpn.m",
+  "core/bye_client.c", "core/bye_reply.c", "core/bye_desync.c", "core/bye_fake.c",
+  "core/bye_ciadpi.c", "core/bye_sniff.c", "core/bye_hosts.c", "core/bye_error.c",
+]
+
+# the vpn badge marker of ios 12 and later, one arm64 extension
+[target.tunnel]
+slices = ["arm64"]
+output = "build/${slice}/ByeTunnel"
+cflags = ["-fno-objc-arc", "-fapplication-extension", "-Wall", "-Wextra", "-O2",
+          "-miphoneos-version-min=12.0"]
+ldflags = ["-miphoneos-version-min=12.0", "-Wl,-dead_strip", "-framework", "Foundation",
+           "-framework", "NetworkExtension", "-lobjc"]
+entitlements = "app/tunnel/entitlements.plist"
+[[target.tunnel.src]]
+files = ["app/tunnel/main.m", "app/tunnel/ByeTunnelProvider.m"]
+
+# springboard tweak for ios 5 to 11, the badge of the running tunnel
+[target.status]
+slices = ["armv7", "arm64"]
+output = "build/${slice}/status.dylib"
+cflags = ["-fno-objc-arc", "-Wall", "-Wextra", "-O2", "-fPIC"]
+ldflags = ["-dynamiclib", "-Wl,-no_warn_inits", "-install_name", "/usr/lib/byebyedpi/status.dylib",
+           "-framework", "Foundation", "-framework", "UIKit", "-framework", "CoreFoundation",
+           "-lobjc"]
+post = [["${TC}/ldid", "-S", "${out}"]]
+[[target.status.src]]
+files = ["status/bye_status_hook.m"]
+
+# substrate is resolved at runtime, so a missing hook engine leaves system tls active
+[target.byebyetlsfix]
+slices = ["armv7", "arm64"]
+output = "build/${slice}/byebyetlsfix.dylib"
+cflags = ["-std=c99", "-Wall", "-Wextra", "-O2", "-fPIC", "-Ibyebyetlsfix", "-Idaemon/tun",
+          "-I${BYE_MBED}/include", "-DMBEDTLS_PLATFORM_MS_TIME_ALT"]
+# static mbedtls 3.6 with tls 1.3 keeps the dylib free of a device-side dependency
+ldflags = ["-dynamiclib", "-Wl,-no_warn_inits",
+           "-install_name", "/var/jb/usr/lib/byebyedpi/byebyetlsfix.dylib",
+           "-framework", "Security", "-framework", "CoreFoundation",
+           "${BYE_MBED}/lib/libmbedtls-${slice}.a", "${BYE_MBED}/lib/libmbedx509-${slice}.a",
+           "${BYE_MBED}/lib/libmbedcrypto-${slice}.a"]
+post = [["${TC}/ldid", "-S", "${out}"]]
+[[target.byebyetlsfix.src]]
+files = [
+  "byebyetlsfix/stl_hooks.c", "byebyetlsfix/stl_gate.c", "byebyetlsfix/stl_log.c",
+  "byebyetlsfix/stl_roots.c", "byebyetlsfix/stl_shadow.c", "byebyetlsfix/stl_trust.c",
+  "byebyetlsfix/stl_init.c", "byebyetlsfix/ms_time_ios.c", "byebyetlsfix/builtins.c",
+  "daemon/tun/legacy_ios.c",
+]
+
+# armv7 and arm64 in one file, arm64e devices run the arm64 slice
+[fat.byedpid-fat]
+from = "byedpid"
+lipo = "${TC}/lipo"
+output = "build/fat/byedpid"
+post = [["${TC}/strip", "-x", "${out}"], ["${TC}/ldid", "-S", "${out}"]]
+
+[fat.byebyectl-fat]
+from = "byebyectl"
+lipo = "${TC}/lipo"
+output = "build/fat/byebyectl"
+post = [["${TC}/strip", "-x", "${out}"], ["${TC}/ldid", "-S", "${out}"]]
+
+# ios 14 and later confine an unsandboxed bundle in /Applications without this entitlement
+[fat.app-fat]
+from = "app"
+lipo = "${TC}/lipo"
+output = "build/fat/ByeByeDPI"
+post = [["${TC}/strip", "-x", "${out}"], ["${TC}/ldid", "-Sapp/entitlements.plist", "${out}"]]
+
+[fat.status-fat]
+from = "status"
+lipo = "${TC}/lipo"
+output = "build/fat/status.dylib"
+post = [["${TC}/strip", "-x", "${out}"], ["${TC}/ldid", "-S", "${out}"]]
+
+[fat.byebyetlsfix-fat]
+from = "byebyetlsfix"
+lipo = "${TC}/lipo"
+output = "build/fat/byebyetlsfix.dylib"
+post = [["${TC}/strip", "-x", "${out}"], ["${TC}/ldid", "-S", "${out}"]]
+
+# the host tests run with the system compiler, so the cross toolchain stays off PATH
+[step.test]
+run = [["make", "-C", "tests", "test", "CC=cc"]]
+inputs = ["core/*", "daemon/*", "daemon/tun/**/*", "byebyetlsfix/*", "status/*",
+          "packaging/DEBIAN/postinst", "tests/*.c", "tests/*.h", "tests/*.inc", "tests/*.py",
+          "tests/*.sh", "tests/Makefile", "tests/tun/*"]
+stamp = "build/stamps/test"
+env = { PATH = "/usr/local/bin:/usr/bin:/bin" }
+
+# the versions of the control file, the app plist and the tunnel plist must agree
+[step.version]
+run = [["${MEOW}", "check-version", "--expect", "${field:packaging/DEBIAN/control:Version}",
+        "--plist", "app/Info.plist", "CFBundleShortVersionString",
+        "--plist", "app/tunnel/Info.plist", "CFBundleShortVersionString"]]
+stamp = "build/stamps/version"
+
+# the runtime may only depend on what every supported ios ships
+[verify.check-byedpid]
+file = "build/fat/byedpid"
+slices = ["armv7", "arm64"]
+min_ios = "5.0"
+signed = true
+allow_dylibs = ["/usr/lib/libSystem.B.dylib", "/System/Library/Frameworks/CoreFoundation.framework/",
+                "/System/Library/Frameworks/SystemConfiguration.framework/"]
+
+[verify.check-byebyectl]
+file = "build/fat/byebyectl"
+slices = ["armv7", "arm64"]
+min_ios = "5.0"
+signed = true
+allow_dylibs = ["/usr/lib/libSystem.B.dylib"]
+
+[verify.check-app]
+file = "build/fat/ByeByeDPI"
+slices = ["armv7", "arm64"]
+min_ios = "5.0"
+signed = true
+allow_dylibs = ["/usr/lib/", "/System/Library/Frameworks/"]
+
+[verify.check-tunnel]
+file = "build/arm64/ByeTunnel"
+slices = ["arm64"]
+min_ios = "12.0"
+signed = true
+allow_dylibs = ["/usr/lib/", "/System/Library/Frameworks/"]
+
+# the hook is loaded into springboard, which already holds these libraries
+[verify.check-status]
+file = "build/fat/status.dylib"
+slices = ["armv7", "arm64"]
+min_ios = "5.0"
+signed = true
+allow_dylibs = ["/usr/lib/", "/System/Library/Frameworks/", "/usr/lib/byebyedpi/status.dylib"]
+
+[verify.check-byebyetlsfix]
+file = "build/fat/byebyetlsfix.dylib"
+slices = ["armv7", "arm64"]
+min_ios = "5.0"
+signed = true
+allow_dylibs = ["/usr/lib/", "/System/Library/Frameworks/",
+                "/var/jb/usr/lib/byebyedpi/byebyetlsfix.dylib"]
+
+# one universal package, every path under /var/jb. the payload is the same on rootful and
+# rootless systems, postinst links the rootful layout
+[deb.release]
+output = "${DEB_DIR}/byebyedpi-v${field:packaging/DEBIAN/control:Version}.deb"
+control = "packaging/DEBIAN/control"
+scripts = { postinst = "packaging/DEBIAN/postinst", postrm = "packaging/DEBIAN/postrm", prerm = "packaging/DEBIAN/prerm" }
+prefix = "var/jb"
+needs = ["version", "test", "check-byedpid", "check-byebyectl", "check-app", "check-tunnel",
+         "check-status", "check-byebyetlsfix"]
+forbid_setuid = true
+require = ["var/jb/usr/lib/byebyedpi/cacert.pem", "var/jb/usr/lib/byebyedpi/byebyetlsfix/cacert.pem",
+           "var/jb/usr/lib/byebyedpi/status.dylib", "var/jb/usr/lib/byebyedpi/byebyetlsfix.dylib",
+           "var/jb/Library/LaunchDaemons/com.byebyedpi.byedpid.plist",
+           "var/jb/Applications/ByeByeDPI.app/Info.plist", "var/jb/Applications/ByeByeDPI.app/ByeIcon.png",
+           "var/jb/Applications/ByeByeDPI.app/Default.png", "var/jb/Applications/ByeByeDPI.app/ic-power.png",
+           "var/jb/Applications/ByeByeDPI.app/list-general.sites",
+           "var/jb/Applications/ByeByeDPI.app/LICENSE-MaterialSymbols.txt",
+           "var/jb/usr/share/doc/byebyedpi/LICENSE", "var/jb/usr/share/doc/byebyedpi/NOTICE",
+           "var/jb/usr/share/doc/byebyedpi/tg-ws-proxy-MIT.txt", "var/jb/usr/share/doc/byebyedpi/lwip-COPYING",
+           "var/jb/usr/share/doc/byebyedpi/mbedtls-LICENSE.txt",
+           "var/jb/usr/share/doc/byebyedpi/domain-list-community-MIT.txt",
+           "DEBIAN/control", "DEBIAN/md5sums"]
+require_exec = ["var/jb/usr/bin/byedpid", "var/jb/usr/bin/byebyectl",
+                "var/jb/usr/lib/byebyedpi/armv7/byedpid", "var/jb/usr/lib/byebyedpi/arm64/byedpid",
+                "var/jb/Applications/ByeByeDPI.app/ByeByeDPI",
+                "var/jb/Applications/ByeByeDPI.app/PlugIns/ByeTunnel.appex/ByeTunnel",
+                "DEBIAN/postinst", "DEBIAN/postrm", "DEBIAN/prerm"]
+sh_check = ["DEBIAN/postinst", "DEBIAN/postrm", "DEBIAN/prerm"]
+contains = [
+  { file = "DEBIAN/control", text = "Architecture: all" },
+  { file = "DEBIAN/postinst", text = "install_rootful_layout" },
+  { file = "DEBIAN/postinst", text = "byebyedpi-status.dylib" },
+  { file = "DEBIAN/postinst", text = "ByeByeDPI.app" },
+  { file = "var/jb/Library/LaunchDaemons/com.byebyedpi.byedpid.plist", text = "<string>/var/jb/usr/bin/byedpid</string>" },
+  { file = "var/jb/Applications/ByeByeDPI.app/Info.plist", text = "UIRequiresFullScreen" },
+  { file = "var/jb/usr/lib/byebyedpi/status.plist", text = "com.apple.springboard" },
+]
+
+[[deb.release.file]]
+from = "packaging/Library/LaunchDaemons/com.byebyedpi.byedpid.plist"
+to = "Library/LaunchDaemons/com.byebyedpi.byedpid.plist"
+
+[[deb.release.file]]
+from = "build/fat/byedpid"
+to = "usr/bin/byedpid"
+mode = "755"
+
+[[deb.release.file]]
+from = "build/fat/byebyectl"
+to = "usr/bin/byebyectl"
+mode = "755"
+
+# launchd gives the fat daemon no usable bootstrap port on ios 9.3.6, the thin armv7
+# daemon reaches configd, so postinst selects the slice of the device
+[[deb.release.file]]
+from = "build/armv7/byedpid"
+to = "usr/lib/byebyedpi/armv7/byedpid"
+mode = "755"
+
+[[deb.release.file]]
+from = "build/arm64/byedpid"
+to = "usr/lib/byebyedpi/arm64/byedpid"
+mode = "755"
+
+[[deb.release.file]]
+from = "build/fat/status.dylib"
+to = "usr/lib/byebyedpi/status.dylib"
+mode = "755"
+
+[[deb.release.file]]
+from = "status/bye_status.plist"
+to = "usr/lib/byebyedpi/status.plist"
+
+[[deb.release.file]]
+from = "build/fat/byebyetlsfix.dylib"
+to = "usr/lib/byebyedpi/byebyetlsfix.dylib"
+mode = "755"
+
+[[deb.release.file]]
+from = "byebyetlsfix/byebyetlsfix.plist"
+to = "usr/lib/byebyedpi/byebyetlsfix.plist"
+
+[[deb.release.file]]
+from = "byebyetlsfix/prefs.plist"
+to = "usr/lib/byebyedpi/byebyetlsfix/prefs.plist"
+
+[[deb.release.file]]
+from = "${BYE_CA_BUNDLE_SRC}"
+to = "usr/lib/byebyedpi/cacert.pem"
+
+[[deb.release.file]]
+from = "${BYE_CA_BUNDLE_SRC}"
+to = "usr/lib/byebyedpi/byebyetlsfix/cacert.pem"
+
+[[deb.release.tree]]
+from = "byebyetlsfix/roots"
+to = "usr/lib/byebyedpi/byebyetlsfix/roots"
+
+[[deb.release.file]]
+from = "build/fat/ByeByeDPI"
+to = "Applications/ByeByeDPI.app/ByeByeDPI"
+mode = "755"
+
+[[deb.release.file]]
+from = "app/Info.plist"
+to = "Applications/ByeByeDPI.app/Info.plist"
+
+[[deb.release.tree]]
+from = "app/icons"
+to = "Applications/ByeByeDPI.app"
+exclude = ["sqmrak.jpg"]
+
+# the source file carries an execute bit, a picture does not
+[[deb.release.file]]
+from = "app/icons/sqmrak.jpg"
+to = "Applications/ByeByeDPI.app/sqmrak.jpg"
+
+[[deb.release.tree]]
+from = "app/lists"
+to = "Applications/ByeByeDPI.app"
+
+[[deb.release.file]]
+from = "art/LICENSE-MaterialSymbols.txt"
+to = "Applications/ByeByeDPI.app/LICENSE-MaterialSymbols.txt"
+
+[[deb.release.file]]
+from = "build/arm64/ByeTunnel"
+to = "Applications/ByeByeDPI.app/PlugIns/ByeTunnel.appex/ByeTunnel"
+mode = "755"
+
+[[deb.release.file]]
+from = "app/tunnel/Info.plist"
+to = "Applications/ByeByeDPI.app/PlugIns/ByeTunnel.appex/Info.plist"
+
+[[deb.release.file]]
+from = "LICENSE"
+to = "usr/share/doc/byebyedpi/LICENSE"
+
+[[deb.release.file]]
+from = "NOTICE"
+to = "usr/share/doc/byebyedpi/NOTICE"
+
+[[deb.release.file]]
+from = "licenses/tg-ws-proxy-MIT.txt"
+to = "usr/share/doc/byebyedpi/tg-ws-proxy-MIT.txt"
+
+[[deb.release.file]]
+from = "licenses/mbedtls-LICENSE.txt"
+to = "usr/share/doc/byebyedpi/mbedtls-LICENSE.txt"
+
+[[deb.release.file]]
+from = "licenses/domain-list-community-MIT.txt"
+to = "usr/share/doc/byebyedpi/domain-list-community-MIT.txt"
+
+[[deb.release.file]]
+from = "daemon/tun/third_party/lwip/COPYING"
+to = "usr/share/doc/byebyedpi/lwip-COPYING"

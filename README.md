@@ -88,13 +88,9 @@ make test
 make deb
 ```
 
-needs `THEOS BYE_SDK_V7 BYE_SDK_V64 BYE_CRT_V7 BYE_OSSL_V7 BYE_OSSL_V64 BYE_CA_BUNDLE_SRC BYE_MBED`, outputs `byebyedpi-v<version>.deb`.
+`make deb` runs `meow build`, see [tools/meow](https://github.com/sqmrak/meow). it needs `BYE_TC` (or `MEOW_TC`), `BYE_SDK_V7`, `BYE_SDK_V64`, `BYE_CRT_V7`, `BYE_OSSL_V7`, `BYE_OSSL_V64`, `BYE_CA_BUNDLE_SRC` and `BYE_MBED`, and writes `byebyedpi-v<version>.deb`.
 
-`BYE_MBED` must hold mbedtls 3.6 libraries with tls 1.3, one set per slice. `BYE_DEB_OUT` changes the output directory. the build runs host tests, signs armv7 and arm64, then checks the archive, permissions, resources and checksums. to check an existing deb:
-
-```bash
-./scripts/verify_deb.sh byebyedpi-v1.2.0-stable.deb
-```
+`BYE_MBED` must hold mbedtls 3.6 libraries with tls 1.3, one set per slice. `BYE_DEB_OUT` changes the output directory. the build runs host tests, builds armv7 and arm64, signs, checks slices, deployment targets, linked libraries, archive layout, permissions and checksums. `meow plan` lists the steps without running them, `meow build byedpid` builds one target.
 
 ## license
 

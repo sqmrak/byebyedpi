@@ -36,7 +36,7 @@ install_rootful_layout() {
   [ -z "$JBROOT" ] || return 0
   [ -x "${PAYLOAD_ROOT}/usr/bin/byedpid" ] || return 1
   [ -s "${PAYLOAD_ROOT}/usr/lib/byebyedpi/cacert.pem" ] || return 1
-  # a fat binary started by launchd has no bootstrap port on ios 9, see build_deb.sh
+  # a fat binary started by launchd has no bootstrap port on ios 9, see meow.toml
   if [ "$(sysctl -n hw.cpu64bit_capable 2>/dev/null)" = 1 ]; then DAEMON_SLICE=arm64; else DAEMON_SLICE=armv7; fi
   [ -x "${PAYLOAD_ROOT}/usr/lib/byebyedpi/${DAEMON_SLICE}/byedpid" ] || return 1
   install_rootful_link "${PAYLOAD_ROOT}/usr/lib/byebyedpi/${DAEMON_SLICE}/byedpid" /usr/bin/byedpid || return 1

@@ -1,6 +1,4 @@
-/.package-stage/
-/.build-slices/
-/daemon/build/
+/build/
 /tests/build/
 /tests/build-san/
 /tests/byedpid-host
