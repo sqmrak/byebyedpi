@@ -13,6 +13,7 @@
 #define RTM_FLAG_GATEWAY 0x0002
 #define RTM_FLAG_HOST    0x0004
 #define RTM_FLAG_STATIC  0x0800
+#define RTM_FLAG_IFSCOPE 0x01000000
 
 #define ROUTE_AF_INET  2
 #define ROUTE_AF_INET6 30
@@ -139,6 +140,7 @@ route_message_status_t route_message_build(const route_message_spec_t *spec,
     if (host_route) flags |= RTM_FLAG_HOST;
     if (spec->target == ROUTE_TARGET_GATEWAY && include_gateway)
         flags |= RTM_FLAG_GATEWAY;
+    if (spec->scope_index) flags |= RTM_FLAG_IFSCOPE;
 
     int addrs = RTM_ADDRS_DST;
     if (include_gateway) addrs |= RTM_ADDRS_GATEWAY;
@@ -148,8 +150,8 @@ route_message_status_t route_message_build(const route_message_spec_t *spec,
     put16(out + OFF_MSGLEN, (uint16_t)total);
     out[OFF_VERSION] = ROUTE_MESSAGE_VERSION;
     out[OFF_TYPE] = (uint8_t)spec->type;
-    put16(out + OFF_INDEX, spec->target == ROUTE_TARGET_INTERFACE
-        ? spec->interface_index : 0);
+    put16(out + OFF_INDEX, spec->scope_index ? spec->scope_index
+        : spec->target == ROUTE_TARGET_INTERFACE ? spec->interface_index : 0);
     put32(out + OFF_FLAGS, flags);
     put32(out + OFF_ADDRS, addrs);
     put32(out + OFF_PID, spec->pid);

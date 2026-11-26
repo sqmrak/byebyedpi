@@ -92,8 +92,11 @@ utun_route_status_t utun_route_apply(tun_plan_t *plan,
             continue;
         }
         /* ios 5 already routes 169.254/16 on the wifi interface, which is
-           exactly what the bypass wants. any other route that exists is an error */
-        if (error.code == EEXIST && op.kind == TUN_PLAN_KIND_RESERVED_BYPASS) {
+           exactly what the bypass wants, and a scoped default the system already keeps
+           for the interface is the one the bound sockets need. any other route that
+           exists is an error */
+        if (error.code == EEXIST && (op.kind == TUN_PLAN_KIND_RESERVED_BYPASS ||
+                                     op.kind == TUN_PLAN_KIND_SCOPED_DEFAULT)) {
             plan->ops[i].preexisting = 1;
             continue;
         }
@@ -382,6 +385,11 @@ static int system_apply(void *ctx, const tun_plan_op_entry_t *op, const char *if
     spec.prefix = op->prefix;
     memcpy(spec.destination, op->address, op->address_len);
 
+    if (op->kind == TUN_PLAN_KIND_SCOPED_DEFAULT) {
+        /* a delete of a vanished interface is done, as below */
+        if (op->op == TUN_PLAN_OP_DELETE && if_nametoindex(op->ifname) == 0) return 0;
+        if (index_for(op->ifname, &spec.scope_index, out_error) != 0) return -1;
+    }
     if (op->via == TUN_PLAN_VIA_GATEWAY) {
         spec.target = ROUTE_TARGET_GATEWAY;
         memcpy(spec.gateway, op->gateway, op->address_len);

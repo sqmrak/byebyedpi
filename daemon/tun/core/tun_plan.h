@@ -15,8 +15,9 @@ extern "C" {
 
 #define TUN_PLAN_MAX_ENDPOINTS 16
 #define TUN_PLAN_MAX_POLICIES  64
-/* endpoints + policies + 2 reserved v4 nets + 2 reserved v6 nets + 4 split defaults */
-#define TUN_PLAN_MAX_OPS (TUN_PLAN_MAX_ENDPOINTS + TUN_PLAN_MAX_POLICIES + 8)
+/* endpoints + policies + 2 reserved v4 nets + 2 reserved v6 nets + 4 split defaults
+   + 2 scoped defaults */
+#define TUN_PLAN_MAX_OPS (TUN_PLAN_MAX_ENDPOINTS + TUN_PLAN_MAX_POLICIES + 10)
 
 typedef struct {
     uint8_t address[16];
@@ -48,6 +49,12 @@ typedef struct {
 
     /* the caller found a usable physical v6 route, with or without a gateway */
     int enable_ipv6;
+    /* the physical interface has no ipv6 route at all, as on a carrier that hands out ipv4 only.
+       the kernel answers a link-local or multicast route on such an interface with ENETUNREACH
+       (ios 16.1 on pdp_ip0), and there is no ipv6 traffic of its own to keep off the tunnel */
+    int no_physical_ipv6;
+    /* add default routes scoped to the physical interface, see TUN_PLAN_KIND_SCOPED_DEFAULT */
+    int scoped_default;
 } tun_plan_input_t;
 
 typedef enum {
@@ -68,7 +75,12 @@ typedef enum {
     TUN_PLAN_KIND_ENDPOINT_PIN = 0,
     TUN_PLAN_KIND_DIRECT_POLICY,
     TUN_PLAN_KIND_RESERVED_BYPASS,
-    TUN_PLAN_KIND_SPLIT_DEFAULT
+    TUN_PLAN_KIND_SPLIT_DEFAULT,
+    /* a default route bound to the physical interface. ios 15 answers a connect on a socket
+       bound with IP_BOUND_IF by ENETUNREACH once the split defaults exist: with no scoped
+       route the kernel falls back to the best unscoped match, which is the tunnel, and
+       drops it for leaving by another interface */
+    TUN_PLAN_KIND_SCOPED_DEFAULT
 } tun_plan_kind_t;
 
 typedef struct {

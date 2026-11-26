@@ -309,6 +309,9 @@ static int physical_path(tun_plan_input_t *input, char *reason, size_t cap) {
     }
     snprintf(input->physical_ifname, sizeof input->physical_ifname, "%s", path.ifname);
     input->route_ipv4 = 1;
+    /* seen on ios 15.8: connects bound to en0 fail with ENETUNREACH while the split defaults
+       are up and en0 has no scoped default of its own. older kernels were not seen to need it */
+    input->scoped_default = senko_ios_major() >= 12;
     input->have_gateway4 = path.via_gateway;
     if (path.via_gateway) memcpy(input->gateway4, path.gateway, 4);
 
@@ -324,6 +327,8 @@ static int physical_path(tun_plan_input_t *input, char *reason, size_t cap) {
         input->enable_ipv6 = 1;
         input->have_gateway6 = path6.via_gateway;
         if (path6.via_gateway) memcpy(input->gateway6, path6.gateway, 16);
+    } else {
+        input->no_physical_ipv6 = 1;
     }
     return 0;
 }
@@ -698,6 +703,14 @@ int bye_backend_start(bye_backend_t *backend, const bye_backend_options_t *optio
                         backend->device.last_errno);
         goto failed;
     }
+    /* ios 13 and later drop the wifi glyph and the vpn badge for a utun that is not delegated to
+       the link carrying it. the tunnel restarts when that link changes, so one binding per run
+       is enough. kernels before ios 9 refuse the option and their status bar does not need it */
+    if (bye_iface_delegate(backend->device.fd, input.physical_ifname) == 0)
+        fprintf(stderr, "byedpid: delegated %s to %s\n", backend->device.ifname, input.physical_ifname);
+    else
+        fprintf(stderr, "byedpid: delegate of %s to %s failed (errno %d)\n", backend->device.ifname,
+                input.physical_ifname, errno);
     snprintf(input.ifname, sizeof input.ifname, "%s", backend->device.ifname);
     if (tun_plan_build(&input, &backend->plan) != TUN_PLAN_OK) {
         reason_set(backend->error, sizeof backend->error, "the route plan is invalid");
@@ -833,11 +846,13 @@ int bye_backend_start(bye_backend_t *backend, const bye_backend_options_t *optio
     backend->active = 1;
 
     /* ios before 12 needs a configd service for sockets bound to the original interface
-       (EADDRNOTAVAIL on ios 5.1.1); reuse the current resolver unless another was chosen */
+       (EADDRNOTAVAIL on ios 5.1.1), and from ios 12 the resolver entry keeps wifi in the
+       status bar and the tunnel's dns out of a loop, so the entry is always published and
+       reuses the current resolver unless another was chosen */
     char system_dns[INET_ADDRSTRLEN] = "";
     const char *dns_server = config->dns[0] ? config->dns : NULL;
     int service_needed = senko_ios_major() < 12;
-    if (!dns_server && service_needed) {
+    if (!dns_server) {
         bye_resolver_status_t found = bye_resolver_system(system_dns, sizeof system_dns);
         /* ios 9.3.6 supplied no resolver through configd, so try the ipv4 router */
         if (found == BYE_RESOLVER_NONE && input.have_gateway4 &&
@@ -845,14 +860,18 @@ int bye_backend_start(bye_backend_t *backend, const bye_backend_options_t *optio
             fprintf(stderr, "byedpid: configd lists no dns server, using the router %s\n", system_dns);
             found = BYE_RESOLVER_FOUND;
         }
-        if (found != BYE_RESOLVER_FOUND) {
+        if (found == BYE_RESOLVER_FOUND) {
+            dns_server = system_dns;
+        } else if (service_needed) {
             reason_set(backend->error, sizeof backend->error,
                        found == BYE_RESOLVER_IPV6_ONLY
                            ? "the system resolver is ipv6 only, give an ipv4 one with: byebyectl set dns ADDRESS"
                            : "cannot find the system resolver, give one with: byebyectl set dns ADDRESS");
             goto failed;
+        } else {
+            /* the tunnel carried ios 12 and later before without an entry, so only say so */
+            fprintf(stderr, "byedpid: no ipv4 system resolver, the tunnel has no configd dns entry\n");
         }
-        dns_server = system_dns;
     }
     if (dns_server) {
         char dns_reason[160];

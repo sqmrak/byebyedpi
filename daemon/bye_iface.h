@@ -23,6 +23,12 @@ typedef struct {
 /* 0 on success, -1 with errno set */
 int bye_iface_up(const bye_iface_t *iface);
 
+/* binds the utun to the physical interface that carries it (XNU
+   UTUN_OPT_SET_DELEGATE_INTERFACE), so ios 13 and later keep the wifi glyph and
+   show the vpn badge instead of dropping both for an undelegated tunnel.
+   0 on success, -1 with errno set, as kernels before ios 9 refuse the option */
+int bye_iface_delegate(int fd, const char *physical_ifname);
+
 /* brighton carries the guest's uplink over utun, with a temporary configd service */
 int bye_iface_brighton_link(const char *ifname, const uint8_t *gateway4);
 

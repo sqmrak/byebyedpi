@@ -22,6 +22,17 @@ extern SCDynamicStoreRef SCDynamicStoreCreate(CFAllocatorRef allocator, CFString
                                               void *callout, void *context);
 extern CFPropertyListRef SCDynamicStoreCopyValue(SCDynamicStoreRef store, CFStringRef key);
 
+#ifndef SYSPROTO_CONTROL
+#define SYSPROTO_CONTROL 2
+#endif
+#ifndef UTUN_OPT_SET_DELEGATE_INTERFACE
+#define UTUN_OPT_SET_DELEGATE_INTERFACE 15
+#endif
+
+static int delegate_option(int fd, const char *name, size_t len) {
+    return setsockopt(fd, SYSPROTO_CONTROL, UTUN_OPT_SET_DELEGATE_INTERFACE, name, (socklen_t)len);
+}
+
 int bye_iface_brighton_link(const char *ifname, const uint8_t *gateway4) {
     if (!ifname || !gateway4) return 0;
     SCDynamicStoreRef store = SCDynamicStoreCreate(kCFAllocatorDefault, CFSTR("byedpid-uplink"),
@@ -141,6 +152,14 @@ int bye_iface_up(const bye_iface_t *iface) {
 
 #else
 
+static int delegate_option(int fd, const char *name, size_t len) {
+    (void)fd;
+    (void)name;
+    (void)len;
+    errno = ENOTSUP;
+    return -1;
+}
+
 int bye_iface_brighton_link(const char *ifname, const uint8_t *gateway4) {
     (void)ifname;
     (void)gateway4;
@@ -154,3 +173,13 @@ int bye_iface_up(const bye_iface_t *iface) {
 }
 
 #endif
+
+int bye_iface_delegate(int fd, const char *physical_ifname) {
+    size_t len = physical_ifname ? strlen(physical_ifname) : 0;
+    /* IFNAMSIZ is 16 on darwin, and the kernel reads the name as given with no terminator */
+    if (fd < 0 || len == 0 || len >= 16) {
+        errno = EINVAL;
+        return -1;
+    }
+    return delegate_option(fd, physical_ifname, len);
+}

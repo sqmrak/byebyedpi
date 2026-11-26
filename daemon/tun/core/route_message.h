@@ -48,6 +48,9 @@ typedef struct {
     route_target_t target;
     uint8_t  gateway[16];     /* used when target is ROUTE_TARGET_GATEWAY */
     uint16_t interface_index; /* used when target is ROUTE_TARGET_INTERFACE */
+    /* nonzero makes the route interface scoped (RTF_IFSCOPE) to this index, which is what
+       a socket bound with IP_BOUND_IF looks up. an add and its delete must both carry it */
+    uint16_t scope_index;
     int32_t  pid;
     int32_t  seq;
     int      want_interface; /* ask the kernel to report RTA_IFP in the reply */

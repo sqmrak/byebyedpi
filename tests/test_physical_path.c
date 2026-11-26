@@ -20,6 +20,9 @@ int utun_route_system_path(const uint8_t *address, uint8_t len,
     return 0;
 }
 
+static int ios_major;
+int senko_ios_major(void) { return ios_major; }
+
 int bye_iface_brighton_link(const char *ifname, const uint8_t *gateway4) {
     return bye_route_brighton_link_matches(ifname, gateway4, service_ifname, service_router);
 }
@@ -69,6 +72,14 @@ int main(void) {
         CHECK(!strcmp(plan.ops[i].ifname,
                       plan.ops[i].via == TUN_PLAN_VIA_TUNNEL ? "utun1" : "utun0"));
     }
+    /* only ios 12 and later gets the scoped default the bound sockets need */
+    CHECK(!input.scoped_default);
+    ios_major = 15;
+    CHECK(physical_path(&input, error, sizeof error) == 0 && input.scoped_default);
+    strcpy(input.ifname, "utun1");
+    CHECK(tun_plan_build(&input, &plan) == TUN_PLAN_OK && plan.count == 5);
+    ios_major = 11;
+    CHECK(physical_path(&input, error, sizeof error) == 0 && !input.scoped_default);
 
     service_ifname = NULL;
     CHECK(physical_path(&input, error, sizeof error) == -1);
@@ -86,10 +97,23 @@ int main(void) {
     strcpy(ipv4.ifname, "en5");
     CHECK(physical_path(&input, error, sizeof error) == 0);
     CHECK(input.enable_ipv6 && !strcmp(input.physical_ifname, "en5"));
+    /* ios 16.1 refused fe80::/10 on pdp_ip0 with ENETUNREACH when the carrier gave no ipv6 */
+    CHECK(input.no_physical_ipv6);
+    strcpy(input.ifname, "utun1");
+    CHECK(tun_plan_build(&input, &plan) == TUN_PLAN_OK);
+    for (size_t i = 0; i < plan.count; ++i)
+        CHECK(plan.ops[i].kind != TUN_PLAN_KIND_RESERVED_BYPASS || plan.ops[i].address_len == 4);
     route6_error = 0;
     ipv6.address_len = 16;
     strcpy(ipv6.ifname, "en5");
     CHECK(physical_path(&input, error, sizeof error) == 0 && input.enable_ipv6);
+    CHECK(!input.no_physical_ipv6);
+    strcpy(input.ifname, "utun1");
+    CHECK(tun_plan_build(&input, &plan) == TUN_PLAN_OK);
+    size_t reserved6 = 0;
+    for (size_t i = 0; i < plan.count; ++i)
+        reserved6 += plan.ops[i].kind == TUN_PLAN_KIND_RESERVED_BYPASS && plan.ops[i].address_len == 16;
+    CHECK(reserved6 == 2);
     strcpy(ipv6.ifname, "pdp_ip0");
     CHECK(physical_path(&input, error, sizeof error) == -1);
     CHECK(!strcmp(error, "IPv4 and IPv6 leave through different physical interfaces"));

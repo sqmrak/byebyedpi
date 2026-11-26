@@ -57,6 +57,26 @@ int main(void) {
     ok("host route sets up, gateway, host and static",
        i32at(buf, 8) == (0x0001 | 0x0002 | 0x0004 | 0x0800));
 
+    /* a scoped default is found by a socket bound to the interface only when both the
+       flag and the index are in the message, for the add and for its delete */
+    {
+        uint8_t scoped[ROUTE_MESSAGE_MAX];
+        size_t scoped_len = 0;
+        route_message_spec_t sspec = v4_spec(ROUTE_MESSAGE_ADD, 0);
+        memset(sspec.destination, 0, sizeof sspec.destination);
+        sspec.scope_index = 12;
+        ok("scoped add builds",
+           route_message_build(&sspec, scoped, sizeof scoped, &scoped_len) == ROUTE_MESSAGE_OK);
+        ok("scoped add sets the scope flag", (i32at(scoped, 8) & 0x01000000) != 0);
+        ok("scoped add carries the interface index", u16at(scoped, 4) == 12);
+        sspec.type = ROUTE_MESSAGE_DELETE;
+        ok("scoped delete builds",
+           route_message_build(&sspec, scoped, sizeof scoped, &scoped_len) == ROUTE_MESSAGE_OK);
+        ok("scoped delete keeps flag and index",
+           (i32at(scoped, 8) & 0x01000000) != 0 && u16at(scoped, 4) == 12);
+        ok("an unscoped message has neither", (i32at(buf, 8) & 0x01000000) == 0 && u16at(buf, 4) == 0);
+    }
+
     ok("destination sockaddr is a 16 byte inet address",
        buf[92] == 16 && buf[93] == 2);
     ok("destination address bytes land after the port",

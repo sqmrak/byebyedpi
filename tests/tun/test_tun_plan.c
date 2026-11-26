@@ -1,5 +1,6 @@
 #include "tun_plan.h"
 
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -121,6 +122,14 @@ int main(void) {
     ok("v6 build ok", tun_plan_build(&input, &plan) == TUN_PLAN_OK);
     ok("v6 reserved doubles", count_kind(&plan, TUN_PLAN_KIND_RESERVED_BYPASS) == 4);
     ok("v6 split doubles", count_kind(&plan, TUN_PLAN_KIND_SPLIT_DEFAULT) == 4);
+
+    /* a physical link with no ipv6 keeps the v6 split defaults but gets no link-local or
+       multicast bypass, which the kernel refuses with ENETUNREACH there */
+    input.have_gateway6 = 0;
+    input.no_physical_ipv6 = 1;
+    ok("no physical v6 build ok", tun_plan_build(&input, &plan) == TUN_PLAN_OK);
+    ok("no physical v6 reserved is v4 only", count_kind(&plan, TUN_PLAN_KIND_RESERVED_BYPASS) == 2);
+    ok("no physical v6 split stays", count_kind(&plan, TUN_PLAN_KIND_SPLIT_DEFAULT) == 4);
 
     /* endpoint without a matching gateway family is rejected, not silently dropped */
     memset(&input, 0, sizeof input);
@@ -317,6 +326,57 @@ int main(void) {
     ok("an empty list loads as nothing to undo",
        tun_plan_load_leftovers(empty_list, sizeof empty_list - 1, &back) == TUN_PLAN_OK &&
        back.count == 0);
+
+    /* the scoped defaults come before the split defaults and survive a crash cleanup */
+    memset(&input, 0, sizeof input);
+    snprintf(input.ifname, sizeof input.ifname, "utun3");
+    snprintf(input.physical_ifname, sizeof input.physical_ifname, "en0");
+    input.route_ipv4 = 1;
+    input.have_gateway4 = 1;
+    input.gateway4[0] = 192; input.gateway4[1] = 168; input.gateway4[3] = 1;
+    input.scoped_default = 1;
+    ok("scoped v4 build ok", tun_plan_build(&input, &plan) == TUN_PLAN_OK);
+    ok("one scoped default without ipv6", count_kind(&plan, TUN_PLAN_KIND_SCOPED_DEFAULT) == 1);
+    size_t scoped_at = SIZE_MAX, split_at = SIZE_MAX;
+    for (size_t i = 0; i < plan.count; ++i) {
+        if (plan.ops[i].kind == TUN_PLAN_KIND_SCOPED_DEFAULT) scoped_at = i;
+        if (plan.ops[i].kind == TUN_PLAN_KIND_SPLIT_DEFAULT && split_at == SIZE_MAX) split_at = i;
+    }
+    ok("scoped default is a /0 through the gateway on en0",
+       scoped_at != SIZE_MAX && plan.ops[scoped_at].prefix == 0 &&
+       plan.ops[scoped_at].via == TUN_PLAN_VIA_GATEWAY &&
+       strcmp(plan.ops[scoped_at].ifname, "en0") == 0);
+    ok("scoped default is added before the splits", scoped_at < split_at);
+    input.have_gateway4 = 0;
+    ok("scoped build without gateway", tun_plan_build(&input, &plan) == TUN_PLAN_OK);
+    ok("no gateway makes it an interface route",
+       count_kind(&plan, TUN_PLAN_KIND_SCOPED_DEFAULT) == 1 &&
+       plan.ops[0].via == TUN_PLAN_VIA_PHYSICAL);
+    input.have_gateway4 = 1;
+    input.enable_ipv6 = 1;
+    ok("ipv6 without a gateway adds no scoped default",
+       tun_plan_build(&input, &plan) == TUN_PLAN_OK &&
+       count_kind(&plan, TUN_PLAN_KIND_SCOPED_DEFAULT) == 1);
+    input.have_gateway6 = 1;
+    input.gateway6[0] = 0xfe; input.gateway6[1] = 0x80; input.gateway6[15] = 1;
+    ok("ipv6 with a gateway adds a second one",
+       tun_plan_build(&input, &plan) == TUN_PLAN_OK &&
+       count_kind(&plan, TUN_PLAN_KIND_SCOPED_DEFAULT) == 2);
+    {
+        char text[2048];
+        tun_plan_t back2;
+        int len = tun_plan_save_leftovers(&plan, text, sizeof text);
+        ok("scoped defaults are saved for crash cleanup",
+           len > 0 && tun_plan_load_leftovers(text, (size_t)len, &back2) == TUN_PLAN_OK &&
+           count_kind(&back2, TUN_PLAN_KIND_SCOPED_DEFAULT) == 2);
+    }
+    memset(&input, 0, sizeof input);
+    snprintf(input.ifname, sizeof input.ifname, "utun3");
+    snprintf(input.physical_ifname, sizeof input.physical_ifname, "en0");
+    input.route_ipv4 = 1;
+    ok("no scoped default unless asked",
+       tun_plan_build(&input, &plan) == TUN_PLAN_OK &&
+       count_kind(&plan, TUN_PLAN_KIND_SCOPED_DEFAULT) == 0);
 
     if (failures) {
         fprintf(stderr, "%d check(s) failed\n", failures);

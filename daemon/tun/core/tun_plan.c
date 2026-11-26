@@ -128,11 +128,28 @@ tun_plan_status_t tun_plan_build(const tun_plan_input_t *input, tun_plan_t *out_
             if (st != TUN_PLAN_OK) return st;
         }
     }
-    if (route6) {
+    if (route6 && !input->no_physical_ipv6) {
         for (size_t i = 0; i < sizeof RESERVED_V6 / sizeof RESERVED_V6[0]; ++i) {
             const reserved_net_t *net = &RESERVED_V6[i];
             tun_plan_status_t st = append_op(out_plan, TUN_PLAN_KIND_RESERVED_BYPASS,
                 net->address, 16, net->prefix, TUN_PLAN_VIA_PHYSICAL, NULL, net->label);
+            if (st != TUN_PLAN_OK) return st;
+        }
+    }
+
+    if (input->scoped_default) {
+        static const uint8_t any4[4] = { 0 };
+        static const uint8_t any6[16] = { 0 };
+        if (route4) {
+            tun_plan_status_t st = append_op(out_plan, TUN_PLAN_KIND_SCOPED_DEFAULT, any4, 4, 0,
+                input->have_gateway4 ? TUN_PLAN_VIA_GATEWAY : TUN_PLAN_VIA_PHYSICAL,
+                input->gateway4, "scoped-default[0.0.0.0/0]");
+            if (st != TUN_PLAN_OK) return st;
+        }
+        /* without a next hop there is nothing for an ipv6 default to point at */
+        if (route6 && input->have_gateway6) {
+            tun_plan_status_t st = append_op(out_plan, TUN_PLAN_KIND_SCOPED_DEFAULT, any6, 16, 0,
+                TUN_PLAN_VIA_GATEWAY, input->gateway6, "scoped-default[::/0]");
             if (st != TUN_PLAN_OK) return st;
         }
     }
@@ -182,6 +199,7 @@ static const char *kind_name(tun_plan_kind_t kind) {
     case TUN_PLAN_KIND_DIRECT_POLICY:   return "direct-policy";
     case TUN_PLAN_KIND_RESERVED_BYPASS: return "reserved-bypass";
     case TUN_PLAN_KIND_SPLIT_DEFAULT:   return "split-default";
+    case TUN_PLAN_KIND_SCOPED_DEFAULT:  return "scoped-default";
     }
     return "unknown";
 }
@@ -258,7 +276,7 @@ tun_plan_status_t tun_plan_load_leftovers(const char *text, size_t len,
         if (sscanf(line, "%d %d %45s %u %45s %15s %31s", &kind, &via, addr, &prefix,
                    gw, ifname, label) != 7)
             return TUN_PLAN_ERR_ARG;
-        if (kind < TUN_PLAN_KIND_ENDPOINT_PIN || kind > TUN_PLAN_KIND_RESERVED_BYPASS ||
+        if (kind < TUN_PLAN_KIND_ENDPOINT_PIN || (kind > TUN_PLAN_KIND_RESERVED_BYPASS && kind != TUN_PLAN_KIND_SCOPED_DEFAULT) ||
             (via != TUN_PLAN_VIA_GATEWAY && via != TUN_PLAN_VIA_PHYSICAL))
             return TUN_PLAN_ERR_ARG;
         tun_plan_op_entry_t *op = &out->ops[out->count];
