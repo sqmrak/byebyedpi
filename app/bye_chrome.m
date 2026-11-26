@@ -1,4 +1,5 @@
 #import "bye_chrome.h"
+#import "bye_animation.h"
 
 /* ios 5 needs the text drawing methods and title attribute names deprecated in ios 7 */
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
@@ -711,7 +712,51 @@ static UIImage *ByeSwitchFrame(void) {
         if (!title.length || title.length > 12) title = ByeL(@"Back");
         item.leftBarButtonItem = ByeBarItem(title, nil, YES, self, @selector(chromeBackPressed));
     }
-    [super pushViewController:controller animated:animated];
+    if (![self swapsScreens:animated]) {
+        [super pushViewController:controller animated:animated];
+        return;
+    }
+    [self runSwap:1 change:^{ [super pushViewController:controller animated:NO]; }];
+}
+
+/* the swap needs the screen on show and a stack that already has something under the new top.
+   the picture is taken before the stack changes and laid over the new screen, which is already
+   in its final state. an edge swipe back keeps the system transition, which follows the finger */
+- (BOOL)swapsScreens:(BOOL)animated {
+    return animated && self.view.window && [self.viewControllers count] > 0 &&
+           [UIView areAnimationsEnabled] && !ByeReduceMotion();
+}
+
+- (void)runSwap:(int)direction change:(void (^)(void))change {
+    UIImageView *shot = ByeMotionSnapshot(self.view);
+    change();
+    if (!shot) return;
+    [self.view addSubview:shot];
+    ByeMotionSwap(shot, self.topViewController.view, direction);
+}
+
+- (UIViewController *)popViewControllerAnimated:(BOOL)animated {
+    if (![self swapsScreens:animated] || [self.viewControllers count] < 2)
+        return [super popViewControllerAnimated:animated];
+    __block UIViewController *popped = nil;
+    [self runSwap:-1 change:^{ popped = [super popViewControllerAnimated:NO]; }];
+    return popped;
+}
+
+- (NSArray *)popToViewController:(UIViewController *)controller animated:(BOOL)animated {
+    if (![self swapsScreens:animated] || self.topViewController == controller)
+        return [super popToViewController:controller animated:animated];
+    __block NSArray *popped = nil;
+    [self runSwap:-1 change:^{ popped = [super popToViewController:controller animated:NO]; }];
+    return popped;
+}
+
+- (NSArray *)popToRootViewControllerAnimated:(BOOL)animated {
+    if (![self swapsScreens:animated] || [self.viewControllers count] < 2)
+        return [super popToRootViewControllerAnimated:animated];
+    __block NSArray *popped = nil;
+    [self runSwap:-1 change:^{ popped = [super popToRootViewControllerAnimated:NO]; }];
+    return popped;
 }
 
 @end
@@ -789,6 +834,7 @@ static UIImage *ByeGlossImage(ByeGlossKind kind, BOOL pressed) {
     self = [super initWithFrame:CGRectMake(0.0f, 0.0f, 200.0f, 44.0f)];
     if (!self) return nil;
     self.adjustsImageWhenHighlighted = NO;
+    ByeMotionAttachBounce(self, 0.035f);
     self.titleLabel.font = ByeFont(16.0f, YES);
     self.titleLabel.shadowOffset = ByeThemeModern() ? CGSizeZero : CGSizeMake(0.0f, -1.0f);
     self.titleLabel.lineBreakMode = NSLineBreakByClipping;
@@ -826,6 +872,7 @@ static UIImage *ByeGlossImage(ByeGlossKind kind, BOOL pressed) {
     self.opaque = NO;
     self.backgroundColor = [UIColor clearColor];
     self.contentMode = UIViewContentModeRedraw;
+    ByeMotionAttachBounce(self, 0.05f);
     return self;
 }
 
@@ -976,6 +1023,7 @@ static UIImage *ByeGlossImage(ByeGlossKind kind, BOOL pressed) {
     self.backgroundColor = [UIColor clearColor];
     self.contentMode = UIViewContentModeRedraw;
     self.accessibilityLabel = title;
+    ByeMotionAttachBounce(self, 0.035f);
     return self;
 }
 

@@ -5,6 +5,8 @@
 
 #import "bye_chrome.h"
 #import "bye_l10n.h"
+#import "bye_dialog.h"
+#import "bye_animation.h"
 #import "bye_theme.h"
 #import "bye_trace.h"
 
@@ -202,9 +204,6 @@ static ByeRowGeometry ByeRowGeometryFor(ByeRowKind kind, CGFloat glyphSize, NSSt
 
 #pragma mark - controller
 
-@interface ByeFormController () <UIAlertViewDelegate>
-@end
-
 @implementation ByeFormController
 
 @synthesize table = _table;
@@ -236,6 +235,12 @@ static ByeRowGeometry ByeRowGeometryFor(ByeRowKind kind, CGFloat glyphSize, NSSt
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     [self reloadForm];
+}
+
+/* the rows of a screen rise in once, on the first time it is on show */
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    ByeMotionStaggerRows(_table);
 }
 
 /* ios 7 no longer insets grouped rows; cap the table width so ipad rows remain readable */
@@ -465,105 +470,19 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
 
 #pragma mark - prompts
 
-@interface ByePrompt : NSObject <UIAlertViewDelegate> {
-    void (^_done)(NSString *);
-    BOOL _numbers;
-}
-@end
-
-@implementation ByePrompt
-
-- (id)initWithDone:(void (^)(NSString *))done {
-    self = [super init];
-    if (!self) return nil;
-    _done = [done copy];
-    return self;
-}
-
-- (void)dealloc {
-    [_done release];
-    [super dealloc];
-}
-
-- (void)alertView:(UIAlertView *)alert clickedButtonAtIndex:(NSInteger)index {
-    NSString *text = nil;
-    if (index != alert.cancelButtonIndex && [alert alertViewStyle] == UIAlertViewStylePlainTextInput)
-        text = [[alert textFieldAtIndex:0] text];
-    if (_done) _done(text ? text : nil);
-}
-
-/* the alert holds its delegate weakly, and nothing else holds this one */
-- (void)alertView:(UIAlertView *)alert didDismissWithButtonIndex:(NSInteger)index {
-    (void)alert;
-    (void)index;
-    [self autorelease];
-}
-
-@end
-
 void ByePromptText(NSString *title, NSString *message, NSString *text, NSString *placeholder,
                    BOOL numbers, void (^done)(NSString *text)) {
-    ByePrompt *prompt = [[ByePrompt alloc] initWithDone:done];
-    UIAlertView *alert = [[[UIAlertView alloc] initWithTitle:title message:message delegate:prompt
-                                           cancelButtonTitle:ByeL(@"Cancel") otherButtonTitles:ByeL(@"OK"), nil] autorelease];
-    alert.alertViewStyle = UIAlertViewStylePlainTextInput;
-    UITextField *field = [alert textFieldAtIndex:0];
-    field.text = text;
-    field.placeholder = placeholder;
-    field.autocapitalizationType = UITextAutocapitalizationTypeNone;
-    field.autocorrectionType = UITextAutocorrectionTypeNo;
-    field.keyboardType = numbers ? UIKeyboardTypeNumbersAndPunctuation : UIKeyboardTypeASCIICapable;
-    [alert show];
+    ByeDialogPrompt(title, message, text, placeholder,
+                    numbers ? UIKeyboardTypeNumbersAndPunctuation : UIKeyboardTypeASCIICapable,
+                    @"OK", done);
 }
 
 void ByeAlert(NSString *title, NSString *message) {
-    UIAlertView *alert = [[[UIAlertView alloc] initWithTitle:title message:message delegate:nil
-                                           cancelButtonTitle:ByeL(@"OK") otherButtonTitles:nil] autorelease];
-    [alert show];
+    ByeDialogAlert(title, message);
 }
 
-@interface ByeChoice : NSObject <UIActionSheetDelegate> {
-    void (^_done)(NSInteger);
-    NSInteger _count;
-}
-@end
-
-@implementation ByeChoice
-
-- (id)initWithCount:(NSInteger)count done:(void (^)(NSInteger))done {
-    self = [super init];
-    if (!self) return nil;
-    _count = count;
-    _done = [done copy];
-    return self;
-}
-
-- (void)dealloc {
-    [_done release];
-    [super dealloc];
-}
-
-- (void)actionSheet:(UIActionSheet *)sheet clickedButtonAtIndex:(NSInteger)index {
-    (void)sheet;
-    if (_done) _done(index >= 0 && index < _count ? index : -1);
-}
-
-- (void)actionSheet:(UIActionSheet *)sheet didDismissWithButtonIndex:(NSInteger)index {
-    (void)sheet;
-    (void)index;
-    [self autorelease];
-}
-
-@end
-
+/* the host is not needed: the card has a window of its own */
 void ByeChoose(UIViewController *host, NSString *title, NSArray *choices, void (^done)(NSInteger index)) {
-    ByeChoice *choice = [[ByeChoice alloc] initWithCount:(NSInteger)choices.count done:done];
-    UIActionSheet *sheet = [[[UIActionSheet alloc] initWithTitle:title delegate:choice
-                                               cancelButtonTitle:nil destructiveButtonTitle:nil
-                                               otherButtonTitles:nil] autorelease];
-    for (NSString *item in choices) [sheet addButtonWithTitle:item];
-    sheet.cancelButtonIndex = [sheet addButtonWithTitle:ByeL(@"Cancel")];
-    sheet.actionSheetStyle = UIActionSheetStyleBlackOpaque;
-    UIView *view = host.view;
-    [sheet showInView:view];
+    (void)host;
+    ByeDialogMenu(title, nil, choices, done);
 }

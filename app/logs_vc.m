@@ -174,8 +174,18 @@ static NSString *ByeReportFileName(void) {
     return [NSString stringWithFormat:@"ByeByeDPI-%@.txt", [format stringFromDate:[NSDate date]]];
 }
 
+/* the app is installed outside a container, so NSTemporaryDirectory is the root owned /tmp
+   and ios 15 refuses mobile a write there */
+static NSString *ByeReportDirectory(void) {
+    NSString *base = [NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES) lastObject];
+    NSString *directory = [base stringByAppendingPathComponent:@"byebyedpi-reports"];
+    [[NSFileManager defaultManager] createDirectoryAtPath:directory withIntermediateDirectories:YES
+                                               attributes:nil error:NULL];
+    return directory;
+}
+
 static void ByeRemoveOldReports(void) {
-    NSString *directory = NSTemporaryDirectory();
+    NSString *directory = ByeReportDirectory();
     for (NSString *name in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:directory error:NULL]) {
         if ([name hasPrefix:@"ByeByeDPI-"] && [name hasSuffix:@".txt"])
             [[NSFileManager defaultManager] removeItemAtPath:[directory stringByAppendingPathComponent:name] error:NULL];
@@ -188,7 +198,7 @@ static void ByeRemoveOldReports(void) {
     [[ByeDaemon shared] command:@"probe" timeout:3.0 completion:^(ByeReply *probe) {
         NSString *text = ByeReportText(probe);
         ByeRemoveOldReports();
-        NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:ByeReportFileName()];
+        NSString *path = [ByeReportDirectory() stringByAppendingPathComponent:ByeReportFileName()];
         NSError *error = nil;
         if (![text writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:&error]) {
             ByeAlert(ByeL(@"The report was not saved"), error.localizedDescription ? error.localizedDescription : @"");
